@@ -1,0 +1,4 @@
+profile,gib,experts,placement,gen_tok_s,prompt_tok_s,kl_chat,kl_wiki_code,top1_chat_pct
+fast,9.8,IQ2_XXS (layers 9-15 IQ2_S),all on GPU,24.9,247,0.122,0.337,89.6
+quality,11.4,IQ2_S,GPU; experts of 7 layers on CPU,17.4,141,0.076,0.233,91.9
+dense 27B IQ2_M (earlier attempt),10.3,dense,all on GPU,4.9,,,,
