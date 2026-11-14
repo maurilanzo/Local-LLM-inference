@@ -1,0 +1,28 @@
+# model weights and large binaries: never committed
+*.gguf
+*.safetensors
+*.logits
+*.bin
+*.dat
+
+# generated while running
+variants/
+outputs/
+**/results/cap_*.json
+**/results/refusal_*.json
+*.log
+
+# image editing runtime
+image/image-editing/ComfyUI/
+image/image-editing/.venv/
+image/image-editing/.hf_tmp/
+
+# private evaluation sets
+tools/eval/questions*.jsonl
+!tools/eval/questions.example.jsonl
+
+# Python / macOS
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
