@@ -1,0 +1,10 @@
+model,quant,steps,output_px,reference_images,ref_px,minutes,measured
+Krea 2 Turbo edit,Q4_K_M,8,1024,0,,17,yes
+Krea 2 Turbo edit,Q4_K_M,8,768,0,,12,yes
+Qwen-Image 2.1 (6-step LoRA),Q5_K_M,6,1024,0,,9,yes
+Qwen-Image 2.1 (6-step LoRA),Q5_K_M,6,1024,1,640,13,yes
+Qwen-Image 2.1 (6-step LoRA),Q5_K_M,6,1024,1,1024,24,yes
+Qwen-Image 2.1 (6-step LoRA),Q5_K_M,6,1024,3,640,25,estimate
+Qwen-Image 2.1 (6-step LoRA),Q5_K_M,6,1024,9,640,60-90,estimate
+Qwen-Image 2.1 (6-step LoRA),Q5_K_M,6,1024,9,384,25,estimate
+FLUX 3 Image Klein,Q5_K,16,1024,0,,16,yes
