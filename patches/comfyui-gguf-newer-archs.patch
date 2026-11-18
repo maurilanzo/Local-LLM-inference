@@ -1,0 +1,26 @@
+diff --git a/loader.py b/loader.py
+index 7cefb11..8b902d3 100644
+--- a/loader.py
++++ b/loader.py
+@@ -9,7 +9,8 @@ import os
+ from .ops import GGMLTensor
+ from .dequant import is_quantized, dequantize_tensor
+ 
+-IMG_ARCH_LIST = {"flux", "sd1", "sdxl", "sd3", "aura", "hidream", "cosmos", "ltxv", "hyvid", "wan", "lumina2", "qwen_image"}
++IMG_ARCH_LIST = {"flux", "sd1", "sdxl", "sd3", "aura", "hidream", "cosmos", "ltxv", "hyvid", "wan", "lumina2", "qwen_image",
++                  "qwen_image21", "flux3", "krea2"}  # newer archs, detected by ComfyUI itself
+ TXT_ARCH_LIST = {"t5", "t5encoder", "llama", "qwen2vl", "qwen3", "qwen3vl", "gemma3"}
+ VIS_TYPE_LIST = {"clip-vision", "mmproj"}
+ 
+@@ -102,7 +103,10 @@ def gguf_sd_loader(path, handle_prefix="model.diffusion_model.", is_text_model=F
+         try:
+             arch_str = detect_arch(set(val[0] for val in tensors)).arch
+         except Exception as e:
+-            raise ValueError(f"This model is not currently supported - ({e})")
++            # newer models (e.g. Qwen-Image 2.1) aren't in detect_arch yet;
++            # ComfyUI's own model detection identifies them from the tensor names.
++            logging.warning(f"GGUF arch detection failed ({e}); deferring to ComfyUI model detection")
++            arch_str = "unknown"
+     elif arch_str not in TXT_ARCH_LIST and is_text_model:
+         if type_str not in VIS_TYPE_LIST:
+             raise ValueError(f"Unexpected text model architecture type in GGUF file: {arch_str!r}")
