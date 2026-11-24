@@ -1,0 +1,7 @@
+setup,gen_tok_s,prompt_tok_s,note
+fast; default GPU limit; 5 expert layers on CPU,12.8-13.5,95,handles 32k context
+fast; GPU limit raised; 1 layer on CPU,16.9,,
+quality; default GPU limit; 12 layers on CPU,8.1,30,not worth it
+quality; GPU limit 12800 MB; all on GPU,15.3,108,short context
+quality; GPU limit 12800 MB; 3 layers on CPU; 16k,14.8,,
+either; 12k tokens already in context,7.5-9.3,35-49,long prompts are the bottleneck
