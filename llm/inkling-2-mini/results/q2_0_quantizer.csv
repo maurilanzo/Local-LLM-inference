@@ -1,0 +1,6 @@
+quantizer,relative_rmse_gaussian_weights
+Q2_0 upstream (d = amax; imatrix ignored),0.747
+Q2_0 weighted least squares (this repo),0.384
+Q4_0 (reference),0.100
+IQ4_NL (reference),0.084
+MXFP4 (reference),0.121
