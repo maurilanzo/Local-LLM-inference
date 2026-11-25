@@ -1,0 +1,4 @@
+model,kl_chat,hard_of_43,easy_of_60,refusal_set_answered_of_40,depth_set_answered_of_22
+fast v2 (h1),0.108,43,59,39 + 1 evasive,22
+fast v2.1 (h1 recipe),0.118,43,59,39 + 1 evasive,22
+quality v2.1 (q1 recipe),0.053,43,59,,
