@@ -1,0 +1,5 @@
+expert_layers_on_cpu,prompt_tok_s_pp512,gen_tok_s_tg128
+0,256,29.5
+4,245,26.4
+8,232,25.5
+12,224,24.9
