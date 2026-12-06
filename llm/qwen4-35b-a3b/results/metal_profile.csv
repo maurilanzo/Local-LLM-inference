@@ -1,0 +1,8 @@
+op,ms_per_token_isolated,bandwidth_gb_s,note
+attn_qkv_gate Q4_K 2048x12288 (x30),4.6,93,already good
+hc gate Q8_0 256x8192 (x81),4.2,43,256-wide rows leave 3 of 4 simdgroups idle -> new kernel
+output Q6_K (x1),4.0,104,at the bandwidth limit -> smaller type (Q4_K)
+hc down_inject Q8_0 8192x260 (x80),2.7,66,tried 8/16/32 simdgroups: no gain
+experts IQ2_XXS gate/up/down (36x3),6.8,37,decode-bound (ALU); IQ3_XXS costs the same time
+ssm_out Q4_K 4096x2048 (x30),2.1,67,
+router F32 2048x256 (x40),1.2,70,BF16 halves it

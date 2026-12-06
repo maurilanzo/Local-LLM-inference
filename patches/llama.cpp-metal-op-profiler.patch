@@ -1,0 +1,77 @@
+diff --git a/ggml/src/ggml-metal/ggml-metal-context.m b/ggml/src/ggml-metal/ggml-metal-context.m
+index b350677..26bad05 100644
+--- a/ggml/src/ggml-metal/ggml-metal-context.m
++++ b/ggml/src/ggml-metal/ggml-metal-context.m
+@@ -471,7 +471,72 @@ bool ggml_metal_cpy_tensor_async(ggml_metal_t ctx_src, ggml_metal_t ctx_dst, con
+     }
+ }
+ 
++// Op profiler: with GGML_METAL_PROFILE=1 every node (or fused group) runs in its own command buffer;
++// GPU time is measured and, at exit, totals per op type / tensor name (layer index stripped) are printed.
++#define PROF_MAX 1024
++static struct { char key[96]; double t; long n; } prof_tab[PROF_MAX];
++static int    prof_n = 0;
++static long   prof_graphs = 0;
++static double prof_wall = 0.0;
++static void prof_dump(void) {
++    double tot = 0; for (int i = 0; i < prof_n; ++i) tot += prof_tab[i].t;
++    for (int i = 0; i < prof_n; ++i) for (int j = i + 1; j < prof_n; ++j) if (prof_tab[j].t > prof_tab[i].t) {
++        __typeof__(prof_tab[0]) x = prof_tab[i]; prof_tab[i] = prof_tab[j]; prof_tab[j] = x; }
++    fprintf(stderr, "\n=== METAL PROFILE: %ld graphs, GPU %.3f ms/graph, wall (with sync) %.3f ms/graph\n",
++            prof_graphs, 1e3*tot/MAX(prof_graphs,1), 1e3*prof_wall/MAX(prof_graphs,1));
++    long nn = 0; for (int i = 0; i < prof_n; ++i) nn += prof_tab[i].n;
++    fprintf(stderr, "=== dispatches per graph: %.1f\n", (double)nn/MAX(prof_graphs,1));
++    for (int i = 0; i < prof_n; ++i)
++        fprintf(stderr, "PROF %8.3f ms/graph %5.1f%% %7.1f disp/graph %7.2f us/disp  %s\n", 1e3*prof_tab[i].t/MAX(prof_graphs,1),
++                100*prof_tab[i].t/tot, (double)prof_tab[i].n/MAX(prof_graphs,1), 1e6*prof_tab[i].t/prof_tab[i].n, prof_tab[i].key);
++}
++static void prof_add(const struct ggml_tensor * t, int nfused, double dt) {
++    char key[96]; char name[64]; snprintf(name, sizeof(name), "%s", t->name);
++    size_t l = strlen(name); while (l > 0 && (name[l-1] >= '0' && name[l-1] <= '9')) name[--l] = 0;
++    if (l > 0 && name[l-1] == '-') name[--l] = 0;
++    if ((t->op == GGML_OP_MUL_MAT || t->op == GGML_OP_MUL_MAT_ID) && t->src[0] && t->src[1]) {
++        snprintf(key, sizeof(key), "%s%s [%s] %s %lldx%lld x%lld", ggml_op_desc(t), nfused > 1 ? "+fus" : "", name,
++                 ggml_type_name(t->src[0]->type), (long long)t->src[0]->ne[0], (long long)t->src[0]->ne[1], (long long)t->src[1]->ne[1]);
++    } else {
++        snprintf(key, sizeof(key), "%s%s [%s]", ggml_op_desc(t), nfused > 1 ? "+fus" : "", name);
++    }
++    for (int i = 0; i < prof_n; ++i) if (!strcmp(prof_tab[i].key, key)) { prof_tab[i].t += dt; prof_tab[i].n++; return; }
++    if (prof_n < PROF_MAX) { snprintf(prof_tab[prof_n].key, 96, "%s", key); prof_tab[prof_n].t = dt; prof_tab[prof_n].n = 1; prof_n++; }
++}
++
++static enum ggml_status ggml_metal_graph_compute_prof(ggml_metal_t ctx, struct ggml_cgraph * gf) {
++    static bool reg = false; if (!reg) { atexit(prof_dump); reg = true; }
++    if (ctx->cmd_buf_last) { [ctx->cmd_buf_last waitUntilCompleted]; ctx->cmd_buf_last = nil; }
++    id<MTLCommandQueue> queue = ggml_metal_device_get_queue(ctx->dev);
++    const double w0 = CFAbsoluteTimeGetCurrent();
++    for (int i0 = 0; i0 < gf->n_nodes; ) {
++        const int i1 = MIN(i0 + ggml_metal_fusion_max(gf, i0), gf->n_nodes);
++        @autoreleasepool {
++            id<MTLCommandBuffer> cmd_buf = [queue commandBuffer];
++            ggml_metal_op_t ctx_op = ggml_metal_op_init(ctx->dev, cmd_buf, gf, ctx->finfo, i0, i1, false, false, 0);
++            int used = 0;
++            for (int idx = 0; idx < ggml_metal_op_n_nodes(ctx_op); ++idx) {
++                const int res = ggml_metal_op_encode(ctx_op, idx);
++                if (res == 0) break;
++                used += res; idx += res - 1;
++            }
++            ggml_metal_op_free(ctx_op);
++            [cmd_buf commit]; [cmd_buf waitUntilCompleted];
++            const double dt = cmd_buf.GPUEndTime - cmd_buf.GPUStartTime;
++            if (used > 0 && dt > 0) prof_add(gf->nodes[i0], i1 - i0, dt);
++        }
++        i0 = i1;
++    }
++    prof_wall += CFAbsoluteTimeGetCurrent() - w0;
++    prof_graphs++;
++    return GGML_STATUS_SUCCESS;
++}
++
+ enum ggml_status ggml_metal_graph_compute(ggml_metal_t ctx, struct ggml_cgraph * gf) {
++    static int prof = -1; if (prof < 0) { const char * v = getenv("GGML_METAL_PROFILE"); prof = v ? atoi(v) : 0; }
++    if (prof && gf->n_nodes > 0 && !ctx->has_error) {
++        return ggml_metal_graph_compute_prof(ctx, gf);
++    }
+     if (ctx->has_error) {
+         GGML_LOG_ERROR("%s: backend is in error state from a previous command buffer failure - recreate the backend to recover\n", __func__);
+         return GGML_STATUS_FAILED;
