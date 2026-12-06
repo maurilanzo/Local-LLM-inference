@@ -1,0 +1,5 @@
+step,tok_s,note
+published file,27.5,all on GPU (llama-bench tg)
+fast v1: mixed-precision recipe,27.7,same speed; KL 0.391 -> 0.353
++ Q8_0 short-row kernel,30.5,hc 256x8192 mat-vec 50.2 -> 17.5 us
++ IQ2_XXS kernel + Q4_K output head (v3),33.6,llama-bench tg128; 31.2 after a 6300-token prompt

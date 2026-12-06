@@ -1,0 +1,6 @@
+change,part1_mib_delta,kl_wiki,note
+baseline (fast v1),0,0.3532,
+router F32 -> BF16,-40,0.3527,free
+output Q6_K -> Q5_K,-65,0.3555,Q5_K kernel slower than Q6_K (4.5 vs 4.1 ms)
+output Q6_K -> Q4_K,-125,0.3597,4.1 -> 2.75 ms per token; no imatrix entry for output
+output Q6_K -> IQ4_XS,-141,0.3614,
