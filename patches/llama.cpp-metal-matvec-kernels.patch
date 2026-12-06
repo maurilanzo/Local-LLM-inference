@@ -1,0 +1,204 @@
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.cpp b/ggml/src/ggml-metal/ggml-metal-device.cpp
+index 7f3cb70..70c25cd 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-device.cpp
+@@ -1073,6 +1073,7 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv(ggml_meta
+     const char * suffix = "";
+ 
+     bool split = false;
++    int nxpsg_short = 0; // rows per simdgroup of the q8_0 _short kernel
+ 
+     // use custom matrix x vector kernel
+     switch (tsrc0) {
+@@ -1128,6 +1129,18 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv(ggml_meta
+                 nsg = N_SG_Q8_0;
+                 nr0 = N_R0_Q8_0;
+                 smem = 32*sizeof(float)*N_R0_Q8_0;
++
++                // short rows -> dedicated kernel (nr0 = rows per threadgroup, nxpsg = rows per simdgroup)
++                const int nb32 = ne00/32;
++                if (ne00 % 32 == 0 && nb32 <= 32 && 32 % nb32 == 0 && getenv("GGML_Q8S_OFF") == nullptr) {
++                    static const int env_nr  = getenv("GGML_Q8S_NR")  ? atoi(getenv("GGML_Q8S_NR"))  : 32;
++                    static const int env_nsg = getenv("GGML_Q8S_NSG") ? atoi(getenv("GGML_Q8S_NSG")) : 2;
++                    nxpsg_short = std::max(env_nr, 32/nb32);
++                    nsg  = env_nsg;
++                    nr0  = nxpsg_short*nsg;
++                    smem = 0;
++                    suffix = "_short";
++                }
+             } break;
+         case GGML_TYPE_MXFP4:
+             {
+@@ -1168,7 +1181,7 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv(ggml_meta
+             {
+                 nsg = N_SG_IQ2_XXS;
+                 nr0 = N_R0_IQ2_XXS;
+-                smem = 256*8+128;
++                smem = 256*16+128; // room for the half-precision IQ2_XXS grid
+ 
+                 const int nb32 = ne00/32;
+                 if (nb32 < 32 && (32 % nb32) == 0) {
+@@ -1275,7 +1288,7 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv(ggml_meta
+     const int16_t r3 = (int16_t) (ne13 / ne03);
+ 
+     snprintf(base, 256, "kernel_mul_mv_%s_%s%s", ggml_type_name(tsrc0), ggml_type_name(tsrc1), suffix);
+-    snprintf(name, 256, "%s_nsg=%d_ne12=%d_r2=%d_r3=%d_split=%d", base, nsg, ne12, r2, r3, split);
++    snprintf(name, 256, "%s_nsg=%d_ne12=%d_r2=%d_r3=%d_split=%d_nr=%d", base, nsg, ne12, r2, r3, split, nxpsg_short);
+ 
+     ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
+     if (!res.pipeline) {
+@@ -1286,6 +1299,9 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv(ggml_meta
+         ggml_metal_cv_set_int16(cv, r2,             FC_MUL_MV + 3);
+         ggml_metal_cv_set_int16(cv, r3,             FC_MUL_MV + 4);
+         ggml_metal_cv_set_bool (cv, split,          FC_MUL_MV + 5);
++        if (nxpsg_short > 0) {
++            ggml_metal_cv_set_int16(cv, (int16_t) nxpsg_short, FC_MUL_MV + 1);
++        }
+ 
+         res = ggml_metal_library_compile_pipeline(lib, base, name, cv);
+ 
+@@ -1480,7 +1496,7 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv_id(ggml_m
+             {
+                 nsg = N_SG_IQ2_XXS;
+                 nr0 = N_R0_IQ2_XXS;
+-                smem = 256*8+128;
++                smem = 256*16+128; // room for the half-precision IQ2_XXS grid
+ 
+                 const int nb32 = ne00/32;
+                 if (nb32 < 32 && (32 % nb32) == 0) {
+diff --git a/ggml/src/ggml-metal/ggml-metal-impl.h b/ggml/src/ggml-metal/ggml-metal-impl.h
+index 8a57137..92b52b0 100644
+--- a/ggml/src/ggml-metal/ggml-metal-impl.h
++++ b/ggml/src/ggml-metal/ggml-metal-impl.h
+@@ -77,9 +77,9 @@
+ #define N_SG_IQ1_M 2
+ #define N_R0_IQ1_M_SPLIT 8
+ 
+-#define N_R0_IQ2_XXS 4
+-#define N_SG_IQ2_XXS 2
+-#define N_R0_IQ2_XXS_SPLIT 8
++#define N_R0_IQ2_XXS 16
++#define N_SG_IQ2_XXS 1
++#define N_R0_IQ2_XXS_SPLIT 16
+ 
+ #define N_R0_IQ2_XS 4
+ #define N_SG_IQ2_XS 2
+diff --git a/ggml/src/ggml-metal/kernels/mul_mv.metal b/ggml/src/ggml-metal/kernels/mul_mv.metal
+index 0887350..8ef7677 100644
+--- a/ggml/src/ggml-metal/kernels/mul_mv.metal
++++ b/ggml/src/ggml-metal/kernels/mul_mv.metal
+@@ -597,6 +597,70 @@ kernel void kernel_mul_mv_q8_0_f32(
+     kernel_mul_mv_q8_0_f32_impl<N_R0_Q8_0, constant ggml_metal_kargs_mul_mv &>(args, src0, src1, dst, shmem, tgpig, tiisg, sgitg);
+ }
+ 
++// Q8_0 mat-vec for short rows (ne00/32 divides 32, e.g. ne00 = 256 in Qwen4's hyper-connections)
++// each lane keeps one block of y in registers; nb consecutive lanes cover one row, 32/nb rows per pass,
++// FC_mul_mv_nxpsg rows per simdgroup; reduction with xor shuffles inside each group of nb lanes
++[[host_name("kernel_mul_mv_q8_0_f32_short")]]
++kernel void kernel_mul_mv_q8_0_f32_short(
++        constant ggml_metal_kargs_mul_mv & args,
++        device const char * src0,
++        device const char * src1,
++        device       char * dst,
++        uint3  tgpig[[threadgroup_position_in_grid]],
++        ushort tiisg[[thread_index_in_simdgroup]],
++        ushort sgitg[[simdgroup_index_in_threadgroup]]) {
++    const short NSG = FC_mul_mv_nsg;
++    const short NR  = FC_mul_mv_nxpsg;
++
++    const short nb  = args.ne00/QK8_0;
++    const short rpp = 32/nb;
++    const short ib  = tiisg % nb;
++    const short ir  = tiisg / nb;
++
++    const int r0 = (tgpig.x*NSG + sgitg)*NR;
++    const int r1 = tgpig.y;
++    const int im = tgpig.z;
++
++    const uint i12 = im%FC_mul_mv_ne12;
++    const uint i13 = im/FC_mul_mv_ne12;
++
++    const uint64_t offset1 = r1*args.nb11 + (i12)*args.nb12 + (i13)*args.nb13;
++    const uint64_t offset0 = (i12/FC_mul_mv_r2)*args.nb02 + (i13/FC_mul_mv_r3)*args.nb03;
++
++    device const float4 * y4 = (device const float4 *) (src1 + offset1) + ib*(QK8_0/4);
++
++    float4 yl[QK8_0/4];
++    FOR_UNROLL (short i = 0; i < QK8_0/4; ++i) {
++        yl[i] = y4[i];
++    }
++
++    device float * dst_f32 = (device float *) dst + (uint64_t)im*args.ne0*args.ne1 + (uint64_t)r1*args.ne0;
++
++    for (short p = 0; p < NR; p += rpp) {
++        const int row = r0 + p + ir;
++
++        float s = 0.f;
++        if (row < args.ne01) {
++            device const block_q8_0 * xb = (device const block_q8_0 *) (src0 + offset0 + (uint64_t)row*args.nb01) + ib;
++            device const int8_t * qs = xb->qs;
++
++            float4 acc = 0.f;
++            FOR_UNROLL (short i = 0; i < QK8_0/4; ++i) {
++                acc += float4(qs[4*i + 0], qs[4*i + 1], qs[4*i + 2], qs[4*i + 3]) * yl[i];
++            }
++            s = (acc[0] + acc[1] + acc[2] + acc[3]) * (float) xb->d;
++        }
++
++        for (short o = nb/2; o > 0; o >>= 1) {
++            s += simd_shuffle_xor(s, o);
++        }
++
++        if (ib == 0 && row < args.ne01) {
++            dst_f32[row] = s;
++        }
++    }
++}
++
+ // mat-vec kernel processing in chunks of float4
+ // chpb - chunks per quantization block
+ template<short r1ptg, typename q_t, short chpb, void (*deq_t4)(device const q_t *, short, thread float4 &) >
+@@ -1923,15 +1987,16 @@ void kernel_mul_mv_iq2_xxs_f32_impl(
+     float yl[32];
+     float sumf[nr0]={0.f};
+ 
+-    threadgroup uint64_t * svalues = (threadgroup uint64_t *)(shmem);
+-    threadgroup uint8_t  * ssigns  = (threadgroup uint8_t  *)(svalues + 256);
++    // grid converted to half4 once per threadgroup (4 KB), signs applied with a vector select
++    threadgroup half4   * hgrid  = (threadgroup half4   *)(shmem);
++    threadgroup uint8_t * ssigns = (threadgroup uint8_t *)(hgrid + 512);
+     {
+-        int nval = 4;
+-        int pos  = (32*sgitg + tiisg)*nval;
+-        for (int i = 0; i < nval; ++i) svalues[pos + i] = iq2xxs_grid[pos + i];
+-        nval = 2;
+-        pos  = (32*sgitg + tiisg)*nval;
+-        for (int i = 0; i < nval; ++i) ssigns[pos+i] = ksigns_iq2xs[pos+i];
++        for (int i = 32*sgitg + tiisg; i < 256; i += 32*NSG) {
++            const uint2 gg = as_type<uint2>(iq2xxs_grid[i]);
++            hgrid[2*i+0] = half4(as_type<uchar4>(gg.x));
++            hgrid[2*i+1] = half4(as_type<uchar4>(gg.y));
++        }
++        for (int i = 32*sgitg + tiisg; i < 128; i += 32*NSG) ssigns[i] = ksigns_iq2xs[i];
+         threadgroup_barrier(mem_flags::mem_threadgroup);
+     }
+ 
+@@ -1957,11 +2022,14 @@ void kernel_mul_mv_iq2_xxs_f32_impl(
+ 
+             float sum = 0;
+             for (short l = 0; l < 4; ++l) {
+-                const threadgroup uint8_t * grid = (const threadgroup uint8_t *)(svalues + aux8[l]);
+                 const uint8_t signs = ssigns[(aux32 >> 7*l) & 127];
+-                for (short j = 0; j < 8; ++j) {
+-                    sum += yl[8*l + j] * grid[j] * (signs & kmask_iq2xs[j] ? -1.f : 1.f);
+-                }
++                const float4 v0 = float4(hgrid[2*aux8[l]+0]);
++                const float4 v1 = float4(hgrid[2*aux8[l]+1]);
++                const float4 s0 = select(float4(1.f), float4(-1.f), (uint4(signs) & uint4(  1,  2,  4,   8)) != 0u);
++                const float4 s1 = select(float4(1.f), float4(-1.f), (uint4(signs) & uint4( 16, 32, 64, 128)) != 0u);
++                const float4 y0 = float4(yl[8*l+0], yl[8*l+1], yl[8*l+2], yl[8*l+3]);
++                const float4 y1 = float4(yl[8*l+4], yl[8*l+5], yl[8*l+6], yl[8*l+7]);
++                sum += dot(y0*s0, v0) + dot(y1*s1, v1);
+             }
+             sumf[row] += d * sum;
+ 

@@ -1,0 +1,4 @@
+kernel,shape,before_us,after_us,correctness
+Q8_0 mat-vec short rows,256x8192 (hc gate/up),50.2,17.5,122/122 OK
+IQ2_XXS mul_mat_id gate/up,512x2048 x 8 of 256 experts,54,44,88/88 OK
+IQ2_XXS mul_mat_id down,2048x512 x 8 of 256 experts,61,51,75/75 OK
