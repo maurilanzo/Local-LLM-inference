@@ -1,0 +1,15 @@
+variant,description,part1_mib,kl_wiki,top1_wiki_pct,role
+published,published file: experts IQ2_XXS (5 down Q2_K) + attention Q4_K + hc BF16,10372,0.391,81.4,published
+hc_q8,published + hyper-connections Q8_0,10066,0.389,81.4,explored
+nonexpert_q8,everything except experts Q8_0,10673,0.381,82.0,explored
+nx,hc Q8_0 + all experts IQ2_XXS with new imatrix,9976,0.3925,,explored
+iq1m_0-15,nx + layers 0-15 experts IQ1_M (saving),9496,0.435,80.3,explored
+down_24-39,nx + down 24-39 IQ3_XXS,10488,0.352,82.6,explored
+gateup_24-39,nx + gate/up 24-39 IQ3_XXS,11000,0.308,83.6,explored
+all_24-39_iq2s,nx + experts 24-39 IQ2_S,10744,0.333,83.7,explored
+q0,nx + experts 24-39 IQ3_XXS,11512,0.269,85.0,explored
+q1,q0 + experts 16-23 IQ2_S,11896,0.247,85.4,explored
+q2,q0 + gate/up 16-23 IQ3_XXS (first quality build),12024,0.235,85.8,explored
+v1,nx + experts 36-39 IQ3_XXS (first fast build),10360,0.353,82.5,explored
+fast_v3,v1 + output Q4_K + routers BF16 + experts 34-35 IQ3_XXS,10387,0.3522,82.4,delivered
+quality_qa,q2 + output Q4_K + routers BF16 + down 19-23 IQ3_XXS,12019,0.2332,85.5,delivered
